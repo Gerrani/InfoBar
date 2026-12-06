@@ -41,11 +41,27 @@ impl Gfx {
         }
     }
 
+    /// Is this font family installed?
+    fn has_font(&self, name: &str) -> bool {
+        unsafe {
+            let mut coll: Option<IDWriteFontCollection> = None;
+            if self.dw.GetSystemFontCollection(&mut coll, false).is_err() {
+                return true;
+            }
+            let Some(coll) = coll else { return true };
+            let (mut i, mut found) = (0u32, BOOL(0));
+            coll.FindFamilyName(&HSTRING::from(name), &mut i, &mut found).is_ok() && found.as_bool()
+        }
+    }
+
     pub fn format(&self, family: &str, size: f32, weight: u32) -> Option<IDWriteTextFormat> {
         let key = (family.to_string(), (size * 10.0) as u32, weight);
         if let Some(f) = self.formats.borrow().get(&key) {
             return Some(f.clone());
         }
+        // Windows 10 has no "Segoe Fluent Icons"; its older "Segoe MDL2 Assets" has the
+        // same icons at the same code points
+        let family = if family == "Segoe Fluent Icons" && !self.has_font(family) { "Segoe MDL2 Assets" } else { family };
         let fam = HSTRING::from(family);
         let f = unsafe {
             self.dw
