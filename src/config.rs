@@ -55,6 +55,9 @@ pub struct Bar {
     /// Icons: "3d" (colour, with depth and shine), "flat" (same shapes, one colour)
     /// or "classic" (the Windows icon font).
     pub icon_style: String,
+    /// The CPU brain moves: its fill sways and signals run along its grooves, faster
+    /// when the CPU is busy (about 6 frames a second when idle, 11 when busy).
+    pub animate_cpu: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -109,6 +112,8 @@ pub struct Item {
     /// true = join this item to the previous one on the same line, after a slash and
     /// without its own icon ("CPU 56°C / Board 57°C").
     pub join: bool,
+    /// Claude / Codex usage: true = show only the 5-hour limit, without the 7-day one.
+    pub hide_week: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -195,6 +200,7 @@ impl Default for Bar {
             right_offset: 8.0,
             stack_scale: 0.9,
             icon_style: "3d".into(),
+            animate_cpu: false,
         }
     }
 }
@@ -297,7 +303,7 @@ impl Default for Config {
                 Item { kind: "sep".into(), ..Default::default() },
                 item("cpu", "\u{E950}", "#FF8FB1", Some(70.0), Some(90.0)),
                 item("cpu_freq", "\u{E945}", "#FFC94D", None, None),
-                item("ram", "logo:ram", "#A98BFA", Some(80.0), Some(92.0)),
+                item("ram", "logo:ram", "#FF7A66", Some(80.0), Some(92.0)),
                 item("gpu", "\u{E7F4}", "#5CCB7A", Some(80.0), Some(95.0)),
                 item("disk", "\u{EC50}", "#F5A742", Some(80.0), Some(95.0)),
                 item("net", "\u{E8CB}", "#3CC4E6", None, None),

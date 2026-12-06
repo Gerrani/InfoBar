@@ -59,6 +59,28 @@ pub struct Ctx<'a> {
     pub sensors_open: bool,
     /// The AI cards' chart: 0 = day (hour by hour), 1 = week, 2 = month (day by day).
     pub chart: u8,
+    /// "Brain time" for the animated CPU icon (runs faster when the CPU is busy);
+    /// None = draw it still.
+    pub anim: Option<f32>,
+    /// Where the bar drew the CPU brain, so its frames can redraw just that spot.
+    pub brain: std::cell::Cell<Option<Brain>>,
+}
+
+/// The CPU brain's place on the bar and how it looks.
+#[derive(Clone, Copy)]
+pub struct Brain {
+    pub x: f32,
+    pub y: f32,
+    pub size: f32,
+    pub color: Color,
+    pub label: Color,
+}
+
+/// One animation frame of the CPU brain at its place on the bar.
+pub fn brain_frame(p: &mut Painter, b: &Brain, style: &str, dark: bool, level: f32, t: f32) {
+    let style = if style == "flat" { "flat" } else { "3d" };
+    let live = Live { level: Some(level), phase: Some(t), ..Default::default() };
+    icon3d(p, &Look { style, dark, label: b.label }, "cpu", b.x, b.y, b.size, b.color, live);
 }
 
 impl Ctx<'_> {
@@ -203,7 +225,13 @@ fn cell<'a>(c: &Ctx<'a>, it: &'a Item) -> Cell<'a> {
                 (&u.codex.primary, &u.codex.secondary)
             };
             let worst = [a, b].iter().filter_map(|l| l.as_ref().map(|l| l.pct)).filter(|v| v.is_finite()).fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.max(v))));
-            if it.style == "full" {
+            // the 7-day limit can be hidden ("5h 51%" alone)
+            let worst = if it.hide_week { limit_pct(a, c.now) } else { worst };
+            if it.style == "full" && it.hide_week {
+                set(limit_text(a, 300, c.now), "", worst, None, None)
+            } else if it.hide_week {
+                set(limit_short(a, 300, c.now), "", worst, None, None)
+            } else if it.style == "full" {
                 set(
                     format!("{} · {}", limit_text(a, 300, c.now), limit_text(b, 10080, c.now)),
                     "", // changes once a minute at most: use the real width, so gaps stay even
@@ -527,6 +555,8 @@ struct Live {
     fill: Option<Color>,
     /// Small badge on a thermometer saying what it measures: "cpu" or "board".
     badge: Option<&'static str>,
+    /// Animation time (the CPU brain), None = still.
+    phase: Option<f32>,
 }
 
 fn mix(a: Color, b: Color, t: f32) -> Color {
@@ -636,6 +666,8 @@ fn icon3d(p: &mut Painter, lk: &Look, name: &str, x: f32, y: f32, size: f32, bas
                 Gold => rgba(232, 190, 92, 1.0),
                 Metal => with_alpha(lk.label, 0.9),
                 Alt => alt,
+                Paper => rgba(248, 249, 251, 1.0),
+                Ink => rgba(120, 128, 140, 1.0),
             };
             return (f, f);
         }
@@ -653,6 +685,8 @@ fn icon3d(p: &mut Painter, lk: &Look, name: &str, x: f32, y: f32, size: f32, bas
                 }
             }
             Alt => (mix(alt, white, 0.38), mix(alt, black, 0.2)),
+            Paper => (rgba(255, 255, 255, 1.0), rgba(222, 227, 234, 1.0)),
+            Ink => (rgba(98, 106, 118, 1.0), rgba(120, 128, 140, 1.0)),
         }
     };
     let g = (2.0, 22.0);
@@ -680,8 +714,24 @@ fn icon3d(p: &mut Painter, lk: &Look, name: &str, x: f32, y: f32, size: f32, bas
     let grad = |col: Color| if flat { (col, col) } else { (mix(col, white, 0.45), mix(col, black, 0.15)) };
     match name {
         "cpu" => {
-            // the brain's folds, in a darker tone of its colour
-            p.lines(crate::icons::BRAIN_FOLDS, x, y, size, mix(base, rgba(0, 0, 0, 1.0), 0.5), 1.15);
+            // the brain's grooves, in a darker tone of its colour
+            p.lines(crate::icons::BRAIN_GROOVES, x, y, size, mix(base, black, 0.55), 1.6);
+            p.lines(crate::icons::BRAIN_CER, x, y, size, mix(base, black, 0.62), 1.0);
+            if let Some(t) = live.phase {
+                // signals run along the grooves: one when idle, four when busy
+                let f = live.level.unwrap_or(0.0).clamp(0.0, 1.0);
+                let n = 1 + (f * 3.0).round() as usize;
+                for (i, d) in crate::icons::BRAIN_PATHS.iter().take(n).enumerate() {
+                    let s = (t * 0.7 + i as f32 * 0.37).fract();
+                    if let Some((px, py)) = p.point_on(d, s) {
+                        let al = (s * std::f32::consts::PI).sin();
+                        let (cx, cy) = (x + px * k, y + py * k);
+                        let (r1, r0) = (2.6 * k, 1.25 * k);
+                        p.fill(rect(cx - r1, cy - r1, cx + r1, cy + r1), r1, rgba(255, 255, 255, 0.4 * al));
+                        p.fill(rect(cx - r0, cy - r0, cx + r0, cy + r0), r0, rgba(255, 255, 255, al));
+                    }
+                }
+            }
         }
         "thermo" => {
             let (l, t, r, b) = at(crate::icons::THERMO_TUBE);
@@ -734,7 +784,7 @@ fn badge(p: &mut Painter, lk: &Look, which: &str, x: f32, y: f32, k: f32, flat: 
         let (a, b) = g(pink);
         let bs = 10.4 * k;
         let (bx, by) = (x + 13.3 * k, y + 12.7 * k);
-        for ly in crate::icons::CPU {
+        for ly in crate::icons::BRAIN_TOP {
             p.shape(ly.d, bx, by, bs, 0.0, a, b, (2.0, 22.0), None);
         }
         p.fill(rect(bx + bs * 0.475, by + bs * 0.17, bx + bs * 0.525, by + bs * 0.8), 0.0, mix(pink, black, 0.5));
@@ -767,6 +817,7 @@ fn battery_live(c: &Ctx) -> Live {
             charging: ch && c.snap.bat_watts.is_none_or(|w| w > 0.05),
             fill: Some(battery_fill(c, pct)),
             badge: None,
+            phase: None,
         },
         None => Live::default(),
     }
@@ -807,7 +858,7 @@ fn draw_cell(p: &mut Painter, c: &Ctx, cl: &Cell, x0: f32, cy: f32, k: f32, band
         let size = (b.icon_size * k * 1.15).round();
         if draw {
             let live = match name {
-                "cpu" => Live { level: cl.frac, ..Default::default() },
+                "cpu" => Live { level: cl.frac, phase: c.anim, ..Default::default() },
                 "thermo" => {
                     let hot = level_color(c, it, cl.num);
                     let badge = match it.kind.as_str() {
@@ -821,6 +872,9 @@ fn draw_cell(p: &mut Painter, c: &Ctx, cl: &Cell, x0: f32, cy: f32, k: f32, band
                 _ => Live::default(),
             };
             icon3d(p, &look(c), name, x, cy - size / 2.0, size, accent, live);
+            if name == "cpu" && c.anim.is_some() {
+                c.brain.set(Some(Brain { x, y: cy - size / 2.0, size, color: accent, label: c.label_color() }));
+            }
         }
         x += size * crate::icons::width(name) / 24.0 + b.label_spacing;
     } else if let Some(icon) = icon_now.as_deref() {
@@ -877,9 +931,10 @@ fn draw_cell(p: &mut Painter, c: &Ctx, cl: &Cell, x0: f32, cy: f32, k: f32, band
         let (la, lb) = limits_of(c, &it.kind);
         let ring = style == "ring";
         let rr = (b.font_size * k * 0.55).round();
-        let bar_w = if ring { rr * 2.0 } else { (b.graph_width * 0.45 * k).round() };
+        let bar_w = if ring { rr * 2.0 } else { (b.graph_width * k).round() };
         let pct_w = p.measure("88%", &font).0;
-        for (i, (l, win)) in [(la, 300), (lb, 10080)].into_iter().enumerate() {
+        let n = if it.hide_week { 1 } else { 2 };
+        for (i, (l, win)) in [(la, 300), (lb, 10080)].into_iter().take(n).enumerate() {
             if i > 0 {
                 x += b.label_spacing * 2.0;
             }
@@ -978,6 +1033,7 @@ static ERR_ITEM: Item = Item {
     side: None,
     below: false,
     join: false,
+    hide_week: false,
 };
 
 // =================================================================== popup
@@ -1664,7 +1720,7 @@ fn draw_card(p: &mut Painter, c: &Ctx, t: &Theme, name: &str, l: f32, y: f32, r:
             }
         }
         "apps" => {
-            let acc = accent_of(c, "ram", rgba(184, 146, 255, 1.0));
+            let acc = accent_of(c, "ram", rgba(255, 122, 102, 1.0));
             let free = (s.ram_total_gb - s.ram_used_gb).max(0.0);
             let mut y = y;
             header(p, c, t, &fo, l, r, y, "3d:ram", "Memory (RAM)", &format!("{free:.1} of {:.0} GB free", s.ram_total_gb), acc);
@@ -1970,7 +2026,7 @@ fn folded_head(p: &mut Painter, c: &Ctx, t: &Theme, fo: &Fonts, name: &str, l: f
             let i = s.power.unwrap_or(2).min(2);
             (POWER_ICONS[i].into(), "Power mode", format!("{mode}{bat}"), s.power.map_or(t.dim, power_color))
         }
-        "apps" => ("3d:ram".into(), "Memory (RAM)", format!("{:.0}% used", s.ram_pct), accent_of(c, "ram", rgba(184, 146, 255, 1.0))),
+        "apps" => ("3d:ram".into(), "Memory (RAM)", format!("{:.0}% used", s.ram_pct), accent_of(c, "ram", rgba(255, 122, 102, 1.0))),
         _ => return,
     };
     header(p, c, t, fo, l, r, y, &icon, title, &summary, acc);
@@ -2115,7 +2171,7 @@ fn tile(p: &mut Painter, c: &Ctx, t: &Theme, name: &str, x0: f32, y0: f32, x1: f
             ("3d:thermo".into(), "Temp", acc, big, "CPU".into(), d, vcol)
         }
         "memory" => {
-            let acc = accent_of(c, "ram", rgba(184, 146, 255, 1.0));
+            let acc = accent_of(c, "ram", rgba(255, 122, 102, 1.0));
             p.graph(gr, &hist(&hs.ram), 100.0, acc, 1.5);
             let d = format!("{:.1} of {:.0} GB", s.ram_used_gb, s.ram_total_gb);
             ("3d:ram".into(), "Memory", acc, format!("{:.0}%", s.ram_pct), "used".into(), d, level(s.ram_pct, 80.0, 90.0))

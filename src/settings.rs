@@ -34,7 +34,7 @@ const CATALOG: &[Kind] = &[
     Kind { kind: "cpu_temp", name: "CPU temperature", icon: "\u{E9CA}", color: "#FF8059", warn: Some(80.0), crit: Some(95.0), styles: TEXT, right: false },
     Kind { kind: "board_temp", name: "Motherboard temp", icon: "\u{E964}", color: "#2FC7B3", warn: Some(70.0), crit: Some(85.0), styles: TEXT, right: false },
     Kind { kind: "cpu_power", name: "CPU power (W)", icon: "\u{E945}", color: "#FFC94D", warn: None, crit: None, styles: TEXT, right: false },
-    Kind { kind: "ram", name: "Memory", icon: "logo:ram", color: "#A98BFA", warn: Some(80.0), crit: Some(92.0), styles: ALL, right: false },
+    Kind { kind: "ram", name: "Memory", icon: "logo:ram", color: "#FF7A66", warn: Some(80.0), crit: Some(92.0), styles: ALL, right: false },
     Kind { kind: "gpu", name: "Graphics", icon: "\u{E7F4}", color: "#5CCB7A", warn: Some(80.0), crit: Some(95.0), styles: ALL, right: false },
     Kind { kind: "disk", name: "Disk activity", icon: "\u{EC50}", color: "#F5A742", warn: Some(80.0), crit: Some(95.0), styles: ALL, right: false },
     Kind { kind: "net", name: "Network speed", icon: "\u{E8CB}", color: "#3CC4E6", warn: None, crit: None, styles: &["text", "graph"], right: false },
@@ -52,7 +52,7 @@ const STYLE_NAMES: &[(&str, &str)] = &[("text", "Text"), ("graph", "Graph"), ("b
 const LIMIT_NAMES: &[(&str, &str)] = &[("text", "Short"), ("full", "Full"), ("bar", "Bars"), ("ring", "Rings")];
 const PLACES: &[&str] = &["Left", "Right", "Stacked", "Join"];
 /// Colours the icon button cycles through. "" = automatic (brand / text colour).
-const PALETTE: &[&str] = &["#4FA8F7", "#A98BFA", "#5CCB7A", "#F5A742", "#FFC94D", "#2FC7B3", "#FF8059", "#FF8FB1", "#FFFFFF", ""];
+const PALETTE: &[&str] = &["#FF7A66", "#4FA8F7", "#A98BFA", "#5CCB7A", "#F5A742", "#FFC94D", "#2FC7B3", "#FF8059", "#FF8FB1", "#FFFFFF", ""];
 
 fn kind_info(kind: &str) -> Option<&'static Kind> {
     CATALOG.iter().find(|k| k.kind == kind)
@@ -266,7 +266,10 @@ struct Switch {
     hint: &'static str,
 }
 
-const LOOK_SWITCHES: &[Switch] = &[Switch { key: "fullscreen", label: "Hide during fullscreen", hint: "Hide the bar while a game or fullscreen video plays" }];
+const LOOK_SWITCHES: &[Switch] = &[
+    Switch { key: "fullscreen", label: "Hide during fullscreen", hint: "Hide the bar while a game or fullscreen video plays" },
+    Switch { key: "anim", label: "Animate the CPU brain", hint: "Signals run through the brain, faster when the CPU is busy. Off = a still icon and a little less CPU" },
+];
 const MORE_SWITCHES: &[Switch] = &[
     Switch { key: "claude_live", label: "Live Claude usage", hint: "Check Claude's plan usage online once a minute" },
     Switch { key: "codex_live", label: "Live Codex usage", hint: "Check Codex's plan usage online once a minute" },
@@ -276,6 +279,7 @@ const MORE_SWITCHES: &[Switch] = &[
 fn switch_get(cfg: &Config, st: &State, key: &str) -> bool {
     match key {
         "fullscreen" => cfg.bar.hide_on_fullscreen,
+        "anim" => cfg.bar.animate_cpu,
         "claude_live" => cfg.claude.live,
         "codex_live" => cfg.codex.live,
         "startup" => st.startup,
@@ -332,6 +336,7 @@ pub fn click(id: &str, cfg: &mut Config, st: &mut State) -> Act {
                         st.rows[i].item.style = s.to_string();
                     }
                 }
+                ("week", _) => st.rows[i].item.hide_week = !st.rows[i].item.hide_week,
                 ("color", _) => {
                     let it = &mut st.rows[i].item;
                     let cur = it.color.clone().unwrap_or_default();
@@ -353,6 +358,7 @@ pub fn click(id: &str, cfg: &mut Config, st: &mut State) -> Act {
         ["tog", key] => {
             match *key {
                 "fullscreen" => cfg.bar.hide_on_fullscreen = !cfg.bar.hide_on_fullscreen,
+                "anim" => cfg.bar.animate_cpu = !cfg.bar.animate_cpu,
                 "claude_live" => cfg.claude.live = !cfg.claude.live,
                 "codex_live" => cfg.codex.live = !cfg.codex.live,
                 _ => return Act::None,
@@ -408,6 +414,7 @@ fn hint(id: &str, st: &State) -> Option<&'static str> {
         ["row", i, "style", _] if i.parse::<usize>().ok().and_then(|i| st.rows.get(i)).is_some_and(|r| r.item.kind.ends_with("_limits")) => {
             Some("Short = 5h 51% · 7d 42%  ·  Full = with time left  ·  Bars = two mini bars")
         }
+        ["row", _, "week", _] => Some("Show or hide the 7-day limit (the 5-hour one always shows)"),
         ["row", _, "style", _] => Some("Text = number only · Graph = mini history chart · Bar = progress bar · Ring = round gauge"),
         ["row", _, "grip"] => Some("Drag to move this item earlier or later on the bar"),
         ["sld", key] => SLIDERS.iter().find(|s| s.key == *key).map(|s| s.hint),
@@ -812,7 +819,13 @@ fn draw_row(ui: &mut Ui, cfg: &Config, st: &State, i: usize, ry: f32, h: f32, da
         let table = if it.kind.ends_with("_limits") { LIMIT_NAMES } else { STYLE_NAMES };
         let names: Vec<&str> = styles.iter().map(|s| table.iter().find(|n| n.0 == *s).map_or(*s, |n| n.1)).collect();
         let sel = styles.iter().position(|s| *s == it.style).or(Some(0));
-        ui.seg(&format!("row:{i}:style"), 536.0, cy, 54.0, &names, sel, !r.on);
+        if it.kind.ends_with("_limits") {
+            // narrower, to make room for the 7-day switch
+            ui.seg(&format!("row:{i}:style"), 536.0, cy, 44.0, &names, sel, !r.on);
+            ui.seg(&format!("row:{i}:week"), 718.0, cy, 44.0, &["7d"], (!it.hide_week).then_some(0), !r.on);
+        } else {
+            ui.seg(&format!("row:{i}:style"), 536.0, cy, 54.0, &names, sel, !r.on);
+        }
     }
 }
 

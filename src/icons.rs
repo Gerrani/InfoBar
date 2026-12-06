@@ -22,6 +22,10 @@ pub enum Tone {
     Metal,
     /// A second colour (the upload arrow).
     Alt,
+    /// White paper (inside the folder).
+    Paper,
+    /// Grey writing on paper.
+    Ink,
 }
 
 pub struct Layer {
@@ -35,11 +39,31 @@ const fn l(d: &'static str, tone: Tone) -> Layer {
 
 use Tone::*;
 
-/// Processor: a brain seen from above, two halves (the user's pick, "U").
-/// Its folds (BRAIN_FOLDS) are lines drawn over it.
-pub const CPU: &[Layer] = &[l("M11.40 4.00C9.80 3.00 7.40 3.30 6.30 5.00C4.30 5.10 2.90 7.00 3.30 9.00C2.00 10.30 2.00 12.60 3.30 13.80C2.90 15.90 4.40 17.80 6.50 18.00C7.40 19.80 9.70 20.60 11.40 19.60Z M12.60 4.00C14.20 3.00 16.60 3.30 17.70 5.00C19.70 5.10 21.10 7.00 20.70 9.00C22.00 10.30 22.00 12.60 20.70 13.80C21.10 15.90 19.60 17.80 17.50 18.00C16.60 19.80 14.30 20.60 12.60 19.60Z", Body)];
-/// The brain's folds: open lines, stroked in a darker tone.
-pub const BRAIN_FOLDS: &str = "M6.30 5.00C7.50 5.70 8.10 6.90 7.90 8.20 M3.30 9.00C4.60 9.30 5.60 10.30 5.80 11.60 M9.60 8.60C8.60 10.10 9.00 11.90 10.50 12.60 M3.30 13.80C4.80 13.60 6.40 14.00 7.00 15.20 M8.60 15.40C9.00 16.70 10.10 17.30 11.40 17.10 M17.70 5.00C16.50 5.70 15.90 6.90 16.10 8.20 M20.70 9.00C19.40 9.30 18.40 10.30 18.20 11.60 M14.40 8.60C15.40 10.10 15.00 11.90 13.50 12.60 M20.70 13.80C19.20 13.60 17.60 14.00 17.00 15.20 M15.40 15.40C15.00 16.70 13.90 17.30 12.60 17.10";
+/// Processor: a wide brain seen from the side (the user's pick), 36 units wide: the
+/// brain stem, the small back part and the brain itself, all solid. Its grooves
+/// (BRAIN_GROOVES, BRAIN_CER) are lines drawn over it, and live signals run along
+/// them (see `ui::icon3d`), more and faster when the CPU is busy.
+pub const CPU: &[Layer] = &[
+    l("M18.2 15.6H21.6L22.2 21.0A1.2 1.2 0 0 1 21.0 22.2H19.8A1.2 1.2 0 0 1 18.6 21.0Z", Dark),
+    l("M21.8 15.2C23.8 13.8 28.4 13.8 30.0 15.9C31.1 17.8 28.9 19.9 26.0 19.7C23.8 19.6 22.0 18.4 21.8 15.2Z", Dark),
+    l(BRAIN_SIL, Body),
+];
+/// The brain's outline.
+pub const BRAIN_SIL: &str = "M3.2 11.6C2.4 7.2 5.8 3.4 10.6 3.0C13.2 1.8 17.6 1.8 20.4 3.0C24.4 2.4 29.6 4.2 31.6 7.8C33.4 10.4 32.6 13.8 30.0 15.0C28.4 16.4 25.6 16.6 23.6 15.8C21.0 17.4 17.2 17.4 14.6 16.4C12.4 17.6 8.8 17.6 6.6 16.0C4.6 15.2 3.4 13.6 3.2 11.6Z";
+/// The lines on the small back part.
+pub const BRAIN_CER: &str = "M23.4 16.4C25.2 15.8 27.8 15.8 29.4 16.6 M23.8 18.2C25.4 17.8 27.6 17.8 29.0 18.4";
+/// The brain's grooves: open lines, stroked in a darker tone.
+pub const BRAIN_GROOVES: &str = "M9.6 12.6C12.6 11.0 15.4 10.6 18.0 11.2C19.6 11.6 21.2 11.0 22.4 9.8 M18.6 2.6C17.6 4.8 17.8 6.8 16.6 8.6 M9.6 3.8C8.6 5.8 9.4 7.8 11.8 8.4 M25.8 3.8C24.4 6.0 25.2 8.4 27.6 9.2";
+/// The same grooves one by one: live signals run along them (see `ui::icon3d`).
+pub const BRAIN_PATHS: [&str; 4] = [
+    "M9.6 12.6C12.6 11.0 15.4 10.6 18.0 11.2C19.6 11.6 21.2 11.0 22.4 9.8",
+    "M18.6 2.6C17.6 4.8 17.8 6.8 16.6 8.6",
+    "M25.8 3.8C24.4 6.0 25.2 8.4 27.6 9.2",
+    "M9.6 3.8C8.6 5.8 9.4 7.8 11.8 8.4",
+];
+/// A brain seen from above, for the small badge on the CPU thermometer (a wide brain
+/// would be too thin there).
+pub const BRAIN_TOP: &[Layer] = &[l("M11.40 4.00C9.80 3.00 7.40 3.30 6.30 5.00C4.30 5.10 2.90 7.00 3.30 9.00C2.00 10.30 2.00 12.60 3.30 13.80C2.90 15.90 4.40 17.80 6.50 18.00C7.40 19.80 9.70 20.60 11.40 19.60Z M12.60 4.00C14.20 3.00 16.60 3.30 17.70 5.00C19.70 5.10 21.10 7.00 20.70 9.00C22.00 10.30 22.00 12.60 20.70 13.80C21.10 15.90 19.60 17.80 17.50 18.00C16.60 19.80 14.30 20.60 12.60 19.60Z", Body)];
 
 /// Speed / power: a lightning bolt.
 pub const BOLT: &[Layer] = &[l("M14.2 1.5L4.6 13.4H11.1L9.6 22.5L19.4 9.6H12.9Z", Body)];
@@ -72,10 +96,13 @@ pub const GPU: &[Layer] = &[
     l("M19.5 11.55A2.1 2.1 0 1 0 23.7 11.55A2.1 2.1 0 1 0 19.5 11.55Z", Light),
 ];
 
-/// Disk: a File Explorer style folder (back and front).
+/// Disk: an open folder, 36 units wide (the user's pick "1"): the back, a sheet of paper
+/// standing up with two lines of writing, and the front flap tipped forward.
 pub const FOLDER: &[Layer] = &[
-    l("M2 6A2 2 0 0 1 4 4H9.2L11.4 6.2H20A2 2 0 0 1 22 8.2V18A2 2 0 0 1 20 20H4A2 2 0 0 1 2 18Z", Dark),
-    l("M2 10.4A2 2 0 0 1 4 8.4H20A2 2 0 0 1 22 10.4V18A2 2 0 0 1 20 20H4A2 2 0 0 1 2 18Z", Body),
+    l("M1.5 6A2 2 0 0 1 3.5 4H12.4L14.8 6.4H31.2A2 2 0 0 1 33.2 8.4V19.5H1.5Z", Dark),
+    l("M6.4 4.4H28.6V14H6.4Z", Paper),
+    l("M9.4 7.2H21V8.3H9.4Z M9.4 9.8H25V10.9H9.4Z", Ink),
+    l("M5.6 10.4L34.8 10.4L31.6 20.2L1.5 20.2Z", Body),
 ];
 
 /// Network: a download arrow and an upload arrow.
@@ -116,10 +143,10 @@ pub fn for_kind(kind: &str) -> Option<&'static str> {
     })
 }
 
-/// Width of an icon on its 24-unit-high grid (RAM and the graphics card are wider).
+/// Width of an icon on its 24-unit-high grid (the brain, RAM, graphics card and folder are wider).
 pub fn width(name: &str) -> f32 {
     match name {
-        "ram" | "gpu" => 36.0,
+        "cpu" | "ram" | "gpu" | "folder" => 36.0,
         _ => 24.0,
     }
 }
