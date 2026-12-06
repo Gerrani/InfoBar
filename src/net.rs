@@ -36,6 +36,15 @@ thread_local! {
 
 /// GET https://{host}{path}. `headers` are "Name: value" lines. 10-second timeouts.
 pub fn get(host: &str, path: &str, agent: &str, headers: &[String]) -> Result<Response, String> {
+    get_raw(host, path, agent, headers, 1 << 20).map(|(status, retry_after, body)| Response { status, retry_after, body: String::from_utf8_lossy(&body).into_owned() })
+}
+
+/// GET a file (redirects are followed), at most `max` bytes: (status, body).
+pub fn get_bytes(host: &str, path: &str, agent: &str, max: usize) -> Result<(u32, Vec<u8>), String> {
+    get_raw(host, path, agent, &[], max).map(|(s, _, b)| (s, b))
+}
+
+fn get_raw(host: &str, path: &str, agent: &str, headers: &[String], max: usize) -> Result<(u32, Option<u64>, Vec<u8>), String> {
     CLIENT.with(|cell| {
         let mut cl = cell.borrow_mut();
         if cl.as_ref().is_none_or(|c| c.agent != agent) {
@@ -60,7 +69,7 @@ pub fn get(host: &str, path: &str, agent: &str, headers: &[String]) -> Result<Re
             c.conns.push((host.to_string(), h));
         }
         let conn = c.conns.iter().find(|(h, _)| h == host).unwrap().1.0;
-        let r = unsafe { request(conn, path, headers) };
+        let r = unsafe { request(conn, path, headers, max) };
         if r.is_err() {
             *cl = None; // start fresh next time
         }
@@ -68,7 +77,7 @@ pub fn get(host: &str, path: &str, agent: &str, headers: &[String]) -> Result<Re
     })
 }
 
-unsafe fn request(conn: *mut c_void, path: &str, headers: &[String]) -> Result<Response, String> {
+unsafe fn request(conn: *mut c_void, path: &str, headers: &[String], max: usize) -> Result<(u32, Option<u64>, Vec<u8>), String> {
     unsafe {
         let verb = wide("GET");
         let path_w = wide(path);
@@ -76,9 +85,13 @@ unsafe fn request(conn: *mut c_void, path: &str, headers: &[String]) -> Result<R
         if r.0.is_null() {
             return Err("open request failed".into());
         }
+        if max > 1 << 20 {
+            // a file download: allow a slow redirect and transfer
+            let _ = WinHttpSetTimeouts(r.0, 30_000, 30_000, 60_000, 60_000);
+        }
         let hdr: Vec<u16> = headers.join("\r\n").encode_utf16().collect();
-        WinHttpSendRequest(r.0, Some(&hdr), None, 0, 0, 0).map_err(|e| format!("network: {}", e.message()))?;
-        WinHttpReceiveResponse(r.0, std::ptr::null_mut()).map_err(|e| format!("network: {}", e.message()))?;
+        WinHttpSendRequest(r.0, (!hdr.is_empty()).then_some(&hdr[..]), None, 0, 0, 0).map_err(|e| format!("network: {} ({:#x})", e.message(), e.code().0))?;
+        WinHttpReceiveResponse(r.0, std::ptr::null_mut()).map_err(|e| format!("network: {} ({:#x})", e.message(), e.code().0))?;
 
         let num = |level: u32| -> Option<u32> {
             let mut v = 0u32;
@@ -104,10 +117,10 @@ unsafe fn request(conn: *mut c_void, path: &str, headers: &[String]) -> Result<R
                 break;
             }
             body.truncate(start + got as usize);
-            if body.len() > 1 << 20 {
-                break; // a usage reply is tiny; never hold more than 1 MB
+            if body.len() > max {
+                return Err("reply too large".into());
             }
         }
-        Ok(Response { status, retry_after, body: String::from_utf8_lossy(&body).into_owned() })
+        Ok((status, retry_after, body))
     }
 }
