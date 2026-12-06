@@ -404,15 +404,31 @@ fn on_side(it: &Item, side: usize) -> bool {
     (it.side.as_deref() == Some("right")) == (side == 1)
 }
 
+/// Items with nothing to show on this PC stay off the bar: no battery on a desktop,
+/// no board sensor without the helper, Claude Code / Codex not installed.
+fn available(c: &Ctx, it: &Item) -> bool {
+    match it.kind.as_str() {
+        "board_temp" => c.snap.board_temp.is_some(),
+        "battery" | "power_draw" => c.snap.battery.is_some(),
+        k if k.starts_with("claude_") => c.usage.claude.found,
+        k if k.starts_with("codex_") => c.usage.codex.found,
+        _ => true,
+    }
+}
+
+fn on_bar(c: &Ctx, it: &Item, side: usize) -> bool {
+    on_side(it, side) && available(c, it)
+}
+
 /// Does this bar (0 = left, 1 = right) have anything to show?
 pub fn has_items(c: &Ctx, side: usize) -> bool {
-    (side == 0 && c.error.is_some()) || c.cfg.items.iter().any(|it| on_side(it, side))
+    (side == 0 && c.error.is_some()) || c.cfg.items.iter().any(|it| on_bar(c, it, side))
 }
 
 /// A key of everything visible on the bar; when it is unchanged we skip the redraw.
 pub fn bar_key(c: &Ctx, side: usize) -> String {
     let mut k = String::with_capacity(128);
-    for it in c.cfg.items.iter().filter(|it| on_side(it, side)) {
+    for it in c.cfg.items.iter().filter(|it| on_bar(c, it, side)) {
         let cl = cell(c, it);
         k += &cl.value;
         k.push('|');
@@ -436,7 +452,7 @@ pub fn bar_key(c: &Ctx, side: usize) -> String {
 /// Items with `below: true` stack under the previous item (two lines in one column).
 pub fn bar(p: &mut Painter, c: &Ctx, height: f32, draw: bool, side: usize) -> f32 {
     let b = &c.cfg.bar;
-    let mut cells: Vec<Cell> = c.cfg.items.iter().filter(|it| on_side(it, side)).map(|it| cell(c, it)).collect();
+    let mut cells: Vec<Cell> = c.cfg.items.iter().filter(|it| on_bar(c, it, side)).map(|it| cell(c, it)).collect();
     if let Some(e) = c.error.filter(|_| side == 0) {
         // show config errors right on the bar, so a typo is obvious
         let value = format!("settings error: {}", e.chars().take(48).collect::<String>());
@@ -1162,8 +1178,9 @@ fn shown(c: &Ctx, name: &str) -> bool {
         "gpu" => c.snap.gpu.is_some(),
         "battery" => c.snap.battery.is_some(),
         "temps" => c.snap.cpu_temp.is_some() || c.snap.board_temp.is_some(),
-        "claude" => c.cfg.claude.enabled,
-        "codex" => c.cfg.codex.enabled,
+        // only when installed on this PC
+        "claude" => c.cfg.claude.enabled && c.usage.claude.found,
+        "codex" => c.cfg.codex.enabled && c.usage.codex.found,
         "power" => c.snap.power.is_some(),
         "cpu" | "memory" | "disk" | "network" | "apps" | "sensors" => true,
         _ => false,
