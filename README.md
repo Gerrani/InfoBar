@@ -118,7 +118,8 @@ Right-click the bar and choose **Open settings file**. Save the file and the bar
 | `corner_radius`, `padding_x` | `6`, `6` | Pill shape |
 | `right_offset` | `8` | Gap between the right-side bar and the tray |
 | `stack_scale` | `0.9` | Text size of items stacked on two lines (`below`) |
-| `icon_style` | `"3d"` | `"3d"` = colour icons with depth and shine, `"flat"` = the same shapes in one colour, `"classic"` = Segoe Fluent glyphs. The CPU is a pink brain, thermometers fill with heat (with a brain or board badge), the battery shows its charge |
+| `icon_style` | `"3d"` | `"3d"` = colour icons with depth and shine, `"flat"` = the same shapes in one colour, `"classic"` = Segoe Fluent glyphs. The CPU is a wide pink brain with signals running through it (more and faster when the CPU is busy), the disk is a wide open folder with a sheet of paper, the RAM stick is coral red, thermometers fill with heat (with a brain or board badge), the battery shows its charge |
+| `animate_cpu` | `false` | Animate the CPU brain (4 frames a second when idle, 8 when busy; about 1% of one core). `false` = a still icon |
 
 ### `items`: what the bar shows, left to right
 
@@ -146,7 +147,7 @@ Right-click the bar and choose **Open settings file**. Save the file and the bar
 | Group | Kinds |
 |---|---|
 | Hardware | `cpu`, `cpu_freq`, `cpu_temp`, `gpu`, `gpu_temp`, `ram`, `ram_used`, `disk`, `net`, `net_down`, `net_up`, `battery`, `power_draw` (battery watts: `+15.0 W` charging, `8.2 W` draining) |
-| Claude Code | `claude_limits` (style `text` = `5h 51% · 7d 42%`, `full` = `5h 51% used (3h 20m) · 7d 42% used (1d 23h)`, `bar` = two mini bars, `ring` = two small rings), `claude_5h`, `claude_7d`, `claude_5h_cost`, `claude_5h_tokens`, `claude_5h_reset`, `claude_5h_pct`, `claude_today_cost`, `claude_today_tokens`, `claude_week_cost` |
+| Claude Code | `claude_limits` (style `text` = `5h 51% · 7d 42%`, `full` = `5h 51% used (3h 20m) · 7d 42% used (1d 23h)`, `bar` = two mini bars, `ring` = two small rings; `"hide_week": true` shows only the 5-hour limit, also a "7d" switch in Settings), `claude_5h`, `claude_7d`, `claude_5h_cost`, `claude_5h_tokens`, `claude_5h_reset`, `claude_5h_pct`, `claude_today_cost`, `claude_today_tokens`, `claude_week_cost` |
 | Codex | `codex_limits` (same format), `codex_5h`, `codex_week`, `codex_5h_reset` |
 | Other | `power`, `clock`, `text`, `sep` (thin divider) |
 

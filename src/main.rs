@@ -53,6 +53,8 @@ const T_TICK: usize = 1;
 const T_POPUP: usize = 2;
 const T_FADE: usize = 3;
 const T_SHOW: usize = 4;
+/// Frames of the animated CPU brain.
+const T_ANIM: usize = 5;
 
 const MENU_SETTINGS: usize = 1;
 const MENU_FOLDER: usize = 2;
@@ -71,6 +73,11 @@ struct BarWin {
     hits: Vec<(String, [f32; 4])>,
     key: String,
     shown: bool,
+    /// The CPU brain on this bar (for animation frames), and the bar's background.
+    brain: Option<ui::Brain>,
+    bg: (gfx::Color, f32, f32, f32),
+    /// A small surface of its own for the brain's frames (made on first use).
+    brain_surf: Option<Surface>,
 }
 
 struct App {
@@ -119,6 +126,9 @@ struct App {
     sensors_open: bool,
     /// AI cards' chart in the pop-up: 0 day, 1 week, 2 month.
     chart: u8,
+    /// "Brain time" of the animated CPU icon, and when it last moved.
+    anim_t: f32,
+    anim_last: Option<std::time::Instant>,
 }
 
 struct SetWin {
@@ -193,7 +203,7 @@ fn run() -> Result<()> {
 
         let gfx = Gfx::new()?;
         let new_bar = |hwnd: HWND| -> Result<BarWin> {
-            Ok(BarWin { hwnd, surf: Surface::new(&gfx)?, rect: RECT::default(), hits: Vec::new(), key: String::new(), shown: false })
+            Ok(BarWin { hwnd, surf: Surface::new(&gfx)?, rect: RECT::default(), hits: Vec::new(), key: String::new(), shown: false, brain: None, bg: (util::rgba(0, 0, 0, 0.0), 0.0, 0.0, 0.0), brain_surf: None })
         };
         let bars = [new_bar(bar)?, new_bar(bar_right)?];
         let pop_surf = Surface::new(&gfx)?;
@@ -240,6 +250,8 @@ fn run() -> Result<()> {
             confirm: None,
             sensors_open: false,
             chart: 0,
+            anim_t: 0.0,
+            anim_last: None,
         };
         let refresh = app.cfg.bar.refresh_ms.max(250);
         APP.with(|a| *a.borrow_mut() = Some(app));
@@ -286,6 +298,7 @@ impl App {
         }
         self.locate();
         self.draw_bar(false);
+        self.anim_timer();
         if self.popup_on {
             self.refresh_apps(false);
             if self.confirm.as_ref().is_some_and(|c| c.1.elapsed().as_secs() >= 4) {
@@ -335,6 +348,80 @@ impl App {
             }
         }
         self.draw_popup();
+    }
+
+    /// The CPU brain moves when it is on the bar with 3D / flat icons and animation is on.
+    fn anim_on(&self) -> bool {
+        self.cfg.bar.animate_cpu
+            && self.cfg.bar.icon_style != "classic"
+            && self.cfg.items.iter().any(|i| i.kind == "cpu" && i.style != "ring" && !i.join)
+    }
+
+    /// Start, re-pace or stop the brain's frames (4 a second when idle, 8 when busy).
+    fn anim_timer(&mut self) {
+        unsafe {
+            if self.anim_on() && !self.hidden {
+                let f = (self.snap.cpu as f32 / 100.0).clamp(0.0, 1.0);
+                let ms = (250.0 - 125.0 * f) as u32;
+                SetCoalescableTimer(Some(self.bar), T_ANIM, ms, None, 0);
+            } else {
+                let _ = KillTimer(Some(self.bar), T_ANIM);
+                self.anim_last = None;
+            }
+        }
+    }
+
+    /// One frame of the brain: move its time on (faster when busy) and redraw its bar.
+    fn anim_frame(&mut self) {
+        if !self.anim_on() || self.hidden {
+            self.anim_timer();
+            return;
+        }
+        let now = std::time::Instant::now();
+        let dt = self.anim_last.map_or(0.0, |l| (now - l).as_secs_f32().min(0.5));
+        self.anim_last = Some(now);
+        let f = (self.snap.cpu as f32 / 100.0).clamp(0.0, 1.0);
+        // wraps after a while; nothing visible jumps much at that point
+        self.anim_t = (self.anim_t + dt * (0.3 + 1.7 * f)) % 10_000.0;
+        let style = self.cfg.bar.icon_style.clone();
+        for side in 0..2 {
+            if !self.cfg.items.iter().any(|i| i.kind == "cpu" && (i.side.as_deref() == Some("right")) == (side == 1)) {
+                continue;
+            }
+            // redraw only the brain's spot on the last picture of the bar
+            let b = &mut self.bars[side];
+            let done = match (b.brain, b.shown) {
+                (Some(br), true) => {
+                    let scale = { let d = unsafe { GetDpiForWindow(b.hwnd) }; if d == 0 { 1.0 } else { d as f32 / 96.0 } };
+                    let (w, h) = (b.rect.right - b.rect.left, b.rect.bottom - b.rect.top);
+                    let clip = RECT {
+                        left: ((br.x - 1.0) * scale).floor() as i32,
+                        top: 0,
+                        right: ((br.x + br.size * 1.5 + 1.0) * scale).ceil() as i32,
+                        bottom: h,
+                    };
+                    let (bgc, radius, wd, hd) = b.bg;
+                    let pos = POINT { x: b.rect.left, y: b.rect.top };
+                    let (dark, t) = (self.dark, self.anim_t);
+                    let ox = clip.left as f32 / scale;
+                    let at = ui::Brain { x: br.x - ox, ..br };
+                    if b.brain_surf.is_none() {
+                        b.brain_surf = Surface::new(&self.gfx).ok();
+                    }
+                    match &mut b.brain_surf {
+                        Some(bs) => bs.present_part(&self.gfx, &b.surf, b.hwnd, pos, w, h, scale, clip, |p| {
+                            p.fill(gfx::rect(-ox, 4.0, wd - ox, hd - 4.0), radius, bgc);
+                            ui::brain_frame(p, &at, &style, dark, f, t);
+                        }),
+                        None => false,
+                    }
+                }
+                _ => false,
+            };
+            if !done {
+                self.draw_side(side, true);
+            }
+        }
     }
 
     fn check_config(&mut self) {
@@ -584,12 +671,14 @@ impl App {
             error: self.cfg_error.as_deref(),
             now: now_unix(),
             hits: Default::default(),
+            brain: Default::default(),
             hover: None,
             apps: &[],
             boost: None,
             confirm: None,
             sensors_open: false,
             chart: 0,
+            anim: self.anim_on().then_some(self.anim_t),
         };
         let has_items = ui::has_items(&ctx, side);
         let b = &mut self.bars[side];
@@ -649,6 +738,8 @@ impl App {
             ui::bar(p, &ctx, h_dip, true, side);
         });
         b.hits = ctx.hits.take();
+        b.brain = ctx.brain.get();
+        b.bg = (if bg.a < 1.0 / 255.0 { util::rgba(0, 0, 0, 1.0 / 255.0) } else { bg }, radius, width_dip, h_dip);
         if !b.shown {
             b.shown = true;
             unsafe {
@@ -668,12 +759,14 @@ impl App {
             error: self.cfg_error.as_deref(),
             now: now_unix(),
             hits: Default::default(),
+            brain: Default::default(),
             hover: self.pop_hover.clone(),
             apps: &self.apps,
             boost: if self.boosting { Some(ui::FREEING.into()) } else { self.boost.clone() },
             confirm: self.confirm.as_ref().map(|c| c.0.as_str()),
             sensors_open: self.sensors_open,
             chart: self.chart,
+            anim: None,
         };
         let scale = self.scale();
         let (w_dip, h_dip) = ui::popup_size(&ctx);
@@ -1044,6 +1137,9 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 }
                 T_POPUP => {
                     with_app(|a| a.popup_watch());
+                }
+                T_ANIM => {
+                    with_app(|a| a.anim_frame());
                 }
                 T_FADE => {
                     with_app(|a| {

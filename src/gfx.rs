@@ -181,6 +181,53 @@ impl Surface {
         }
     }
 
+    /// Draw a small part of the window `dst` showed last (the rectangle `clip`, px) on this
+    /// surface, copy it into `dst`'s picture, and show just that part. The drawing's origin is
+    /// the clip's top left corner. Returns false when `dst` has no picture (draw it all instead).
+    #[allow(clippy::too_many_arguments)]
+    pub fn present_part(&mut self, g: &Gfx, dst: &Surface, hwnd: HWND, pos: POINT, w: i32, h: i32, scale: f32, clip: RECT, draw: impl FnOnce(&mut Painter)) -> bool {
+        let (cw, ch) = (clip.right - clip.left, clip.bottom - clip.top);
+        if dst.bmp.is_invalid() || w <= 0 || h <= 0 || w > dst.cap_w || h > dst.cap_h || cw <= 0 || ch <= 0 {
+            return false;
+        }
+        self.ensure(cw, ch);
+        unsafe {
+            let rc = RECT { left: 0, top: 0, right: cw, bottom: ch };
+            if self.rt.BindDC(self.hdc, &rc).is_err() {
+                return false;
+            }
+            self.rt.SetDpi(96.0 * scale, 96.0 * scale);
+            self.rt.BeginDraw();
+            self.rt.Clear(Some(&Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
+            {
+                let mut p = Painter { g, rt: &self.rt, brush: &self.brush };
+                draw(&mut p);
+            }
+            if self.rt.EndDraw(None, None).is_err() {
+                return false;
+            }
+            if BitBlt(dst.hdc, clip.left, clip.top, cw, ch, Some(self.hdc), 0, 0, SRCCOPY).is_err() {
+                return false;
+            }
+            let size = SIZE { cx: w, cy: h };
+            let src = POINT { x: 0, y: 0 };
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+            let info = UPDATELAYEREDWINDOWINFO {
+                cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+                hdcDst: HDC::default(),
+                pptDst: &pos,
+                psize: &size,
+                hdcSrc: dst.hdc,
+                pptSrc: &src,
+                crKey: COLORREF(0),
+                pblend: &blend,
+                dwFlags: ULW_ALPHA,
+                prcDirty: &clip,
+            };
+            UpdateLayeredWindowIndirect(hwnd, &info).as_bool()
+        }
+    }
+
     /// A painter for measuring text only (never draws).
     pub fn measurer<'a>(&'a self, g: &'a Gfx) -> Painter<'a> {
         Painter { g, rt: &self.rt, brush: &self.brush }
@@ -335,15 +382,28 @@ impl Painter<'_> {
         true
     }
 
+    /// The open-lines geometry of path `d` (cached).
+    fn line_geo(&self, d: &'static str) -> Option<ID2D1PathGeometry> {
+        let mut cache = self.g.shapes.borrow_mut();
+        // own key: the same text can also be cached as a filled shape
+        cache.entry(d.as_ptr() as usize | (1 << 63)).or_insert_with(|| crate::logo::build_lines(&self.g.d2d, d)).clone()
+    }
+
+    /// The point at fraction `t` (0..1) along the lines of path `d`, in icon units.
+    pub fn point_on(&self, d: &'static str, t: f32) -> Option<(f32, f32)> {
+        let geo = self.line_geo(d)?;
+        unsafe {
+            let len = geo.ComputeLength(None, 0.1).ok()?;
+            let mut pt = Vector2::default();
+            geo.ComputePointAtLength(len * t.clamp(0.0, 1.0), None, 0.1, Some(&mut pt), None).ok()?;
+            Some((pt.x, pt.y))
+        }
+    }
+
     /// Stroke the lines of path `d` (a 24-unit icon drawn `size` px tall at x, y),
     /// with round ends; `width` is in icon units.
     pub fn lines(&mut self, d: &'static str, x: f32, y: f32, size: f32, c: Color, width: f32) {
-        let geo = {
-            let mut cache = self.g.shapes.borrow_mut();
-            // own key: the same text can also be cached as a filled shape
-            cache.entry(d.as_ptr() as usize | (1 << 63)).or_insert_with(|| crate::logo::build_lines(&self.g.d2d, d)).clone()
-        };
-        let Some(geo) = geo else { return };
+        let Some(geo) = self.line_geo(d) else { return };
         let k = size / 24.0;
         unsafe {
             let mut old = windows_numerics::Matrix3x2::default();
