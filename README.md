@@ -89,7 +89,7 @@ Right-click the bar and choose **Settings…** (or run `infobar.exe --settings`)
 
 ### Updates
 
-InfoBar is built from this project folder. **Check for updates** (More tab, or right-click the bar) compares the files in `src`, `Cargo.toml`, `Cargo.lock` and `install.ps1` with the installed app. If anything is newer, **Install update** runs `install.ps1` hidden: it builds the new version, swaps it in and restarts InfoBar (the old one keeps running until then). It does not download anything from the internet.
+**Check for updates** (More tab, or right-click the bar) asks GitHub for the latest release. **Install update** downloads its Setup.exe, checks it against the SHA-256 checksum GitHub publishes (nothing is installed if it does not match), and runs it silently: InfoBar closes, updates and starts again, keeping your settings. On a PC with this project folder (where InfoBar was built from source), it instead compares the files in `src`, `Cargo.toml`, `Cargo.lock` and `install.ps1` with the installed app, and **Install update** runs `install.ps1` to rebuild it.
 
 ## Settings file
 
